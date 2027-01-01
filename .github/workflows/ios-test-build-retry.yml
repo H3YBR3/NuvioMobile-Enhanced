@@ -1,8 +1,8 @@
 name: Retry Test IPA without a Mac
 
-# GitHub regularly has no free xcode-27 Mac. It then fails the build after about 15 minutes without
-# running a single step. This starts such a build again until it gets a Mac. Builds that fail for any
-# other reason, or that someone cancels, are left alone.
+# GitHub regularly has no free Mac. It then fails the build after about 15 minutes without running a
+# single step. This starts such a build again. That attempt triggers this workflow again when it ends.
+# Builds that made an IPA, fail for any other reason, or that someone cancels, are left alone.
 # A workflow_run trigger only works from the default branch.
 
 on:
@@ -14,22 +14,18 @@ permissions:
   actions: write
   checks: read
 
-concurrency:
-  group: ios-test-build-retry-${{ github.event.workflow_run.id }}
-  cancel-in-progress: false
-
 jobs:
   retry:
-    name: Retry until a Mac is available
-    if: github.event.workflow_run.conclusion != 'success'
+    name: Retry if no Mac was available
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 40
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
-      CHECKS: repos/${{ github.repository }}/check-runs
-      MAX_RETRIES: 20
-      POLL_SECONDS: 60
+      REPO: repos/${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      RETRY_SECONDS: 30
     steps:
       - name: Retry the build
         run: |
@@ -38,44 +34,34 @@ jobs:
             local output
             for _ in 1 2 3 4 5; do
               output="$(gh api "$@")" && { printf '%s\n' "${output}"; return 0; }
-              sleep "${POLL_SECONDS}"
+              sleep "${RETRY_SECONDS}"
             done
             return 1
           }
 
-          for retry in $(seq 1 "$((MAX_RETRIES + 1))"); do
-            while [[ "$(api "${RUN}" --jq .status)" != "completed" ]]; do
-              running="$(api "${RUN}/jobs" --jq '[.jobs[] | select(.status == "in_progress" and (.steps | length) > 0)] | length')"
-              if [[ "${running}" != "0" ]]; then
-                echo "The build got a Mac and is running."
-                exit 0
-              fi
-              sleep "${POLL_SECONDS}"
-            done
-
-            no_mac=false
-            for job in $(api "${RUN}/jobs" --jq '.jobs[] | select(.conclusion != "success") | .id'); do
-              messages="$(api "${CHECKS}/${job}/annotations" --jq '.[].message')"
-              if [[ "${messages}" == *"was not acquired by Runner"* ]]; then
-                no_mac=true
-              fi
-            done
-            if [[ "${no_mac}" != "true" ]]; then
-              echo "The build finished, or stopped for a reason that a retry will not fix."
+          jobs="$(api "${REPO}/actions/runs/${RUN_ID}/jobs" --jq '.jobs[] | "\(.id) \(.conclusion)"')"
+          if [[ -z "${jobs}" ]]; then
+            echo "The build has no jobs to retry."
+            exit 0
+          fi
+          if grep -q ' success$' <<< "${jobs}"; then
+            echo "One of the Macs made the IPA."
+            exit 0
+          fi
+          while read -r job _; do
+            messages="$(api "${REPO}/check-runs/${job}/annotations" --jq '.[].message')"
+            if [[ "${messages}" != *"was not acquired by Runner"* ]]; then
+              echo "Job ${job} stopped for a reason that a retry will not fix."
               exit 0
             fi
-            if (( retry > MAX_RETRIES )); then
-              echo "::error::No Mac became available after ${MAX_RETRIES} retries."
-              exit 1
-            fi
+          done <<< "${jobs}"
 
-            attempt="$(api "${RUN}" --jq .run_attempt)"
-            echo "No Mac was available for attempt ${attempt}. Starting retry ${retry} of ${MAX_RETRIES}."
-            api --method POST "${RUN}/rerun" --silent || true
-            for _ in $(seq 1 10); do
-              sleep "${POLL_SECONDS}"
-              [[ "$(api "${RUN}" --jq .run_attempt)" -gt "${attempt}" ]] && continue 2
-            done
-            echo "::error::GitHub did not start the retry."
-            exit 1
-          done
+          newest="$(api --method GET "${REPO}/actions/workflows/ios-test-build.yml/runs" \
+            -f branch="${BRANCH}" -F per_page=1 --jq '.workflow_runs[0].id')"
+          if [[ "${newest}" != "${RUN_ID}" ]]; then
+            echo "A newer build was started, so this one is not retried."
+            exit 0
+          fi
+
+          echo "No Mac was available. Starting the build again."
+          gh api --method POST "${REPO}/actions/runs/${RUN_ID}/rerun" --silent
