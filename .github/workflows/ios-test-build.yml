@@ -31,11 +31,24 @@ concurrency:
 
 jobs:
   build:
-    name: Build unsigned full ${{ inputs.configuration }} IPA
-    runs-on: xcode-27
-    timeout-minutes: ${{ inputs.configuration == 'Release' && 180 || 30 }}
+    name: Build unsigned full ${{ inputs.configuration }} IPA (${{ matrix.runner }})
+    # GitHub is often out of one kind of Mac, so ask for several. Any build that succeeds has a usable IPA.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: xcode-27
+            xcode: "27.1"
+          - runner: macos-26
+            xcode: "26.6"
+          - runner: macos-15
+            xcode: "26.3"
+          - runner: macos-26-intel
+            xcode: "26.6"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ inputs.configuration == 'Release' && 300 || 60 }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8
       IOS_CONFIGURATION: ${{ inputs.configuration }}
       NUVIO_IOS_PHASE_PROFILE: ${{ inputs.disable_phases }}
@@ -144,7 +157,7 @@ jobs:
       - name: Upload test IPA
         uses: actions/upload-artifact@v7
         with:
-          name: nuvio-test-${{ inputs.configuration }}-ipa-${{ github.sha }}
+          name: nuvio-test-${{ inputs.configuration }}-ipa-${{ matrix.runner }}-${{ github.sha }}
           path: build/ios-ipa/*.ipa
           if-no-files-found: error
           retention-days: 7
