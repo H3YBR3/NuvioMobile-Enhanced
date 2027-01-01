@@ -7,6 +7,8 @@ private data class IosExternalPlayerSpec(
     val id: String,
     val name: String,
     val scheme: String,
+    // Only exists for Apple Vision Pro, so it is never offered unless it is installed.
+    val visionOnly: Boolean = false,
     val buildUrl: (ExternalPlayerPlaybackRequest) -> String,
 )
 
@@ -53,6 +55,20 @@ private val iosExternalPlayerSpecs = listOf(
             "open-vidhub://x-callback-url/open?url=${request.sourceUrl.urlQueryEncode()}"
         },
     ),
+    IosExternalPlayerSpec(
+        id = "moonplayer",
+        name = "Moon Player",
+        scheme = "moonplayer",
+        visionOnly = true,
+        buildUrl = ::buildMoonPlayerUrl,
+    ),
+    IosExternalPlayerSpec(
+        id = "cineultra",
+        name = "CineUltra",
+        scheme = "cineultra",
+        visionOnly = true,
+        buildUrl = ::buildCineUltraUrl,
+    ),
 )
 
 internal actual object ExternalPlayerPlatform {
@@ -60,7 +76,7 @@ internal actual object ExternalPlayerPlatform {
 
     actual fun availablePlayers(): List<ExternalPlayerApp> {
         val detected = iosExternalPlayerSpecs.filter { spec -> spec.isDetected() }
-        return detected.ifEmpty { iosExternalPlayerSpecs }
+        return detected.ifEmpty { iosExternalPlayerSpecs.filterNot { it.visionOnly } }
             .map { spec -> ExternalPlayerApp(spec.id, spec.name) }
     }
 
