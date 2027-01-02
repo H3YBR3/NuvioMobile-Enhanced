@@ -32,17 +32,10 @@ concurrency:
 jobs:
   build:
     name: Build unsigned full ${{ inputs.configuration }} IPA (${{ matrix.runner }})
-    # GitHub is often out of one kind of Mac, so ask for several. Any build that succeeds has a usable IPA.
+    # Only the Intel Macs were available when GitHub ran out of arm64 ones.
     strategy:
-      fail-fast: false
       matrix:
         include:
-          - runner: xcode-27
-            xcode: "27.1"
-          - runner: macos-26
-            xcode: "26.6"
-          - runner: macos-15
-            xcode: "26.3"
           - runner: macos-26-intel
             xcode: "26.6"
     runs-on: ${{ matrix.runner }}
